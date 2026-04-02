@@ -1,0 +1,28 @@
+# ARC Controller Helm Values
+# Chart: gha-runner-scale-set-controller
+#
+# The controller runs in the arc-systems namespace and manages all runner
+# scale sets across the cluster. It communicates with GitHub's Actions Service
+# to receive job queuing signals and instructs the Kubernetes API to scale
+# runner pods up or down accordingly.
+#
+# Most defaults are suitable for a lab environment. Tune resources for production.
+
+# Controller pod resources
+resources:
+  limits:
+    cpu: "500m"
+    memory: "256Mi"
+  requests:
+    cpu: "100m"
+    memory: "128Mi"
+
+# Schedule the controller on the default node pool (not the runner pools)
+nodeSelector: {}
+tolerations: []
+
+# Metrics server (exposes controller metrics for Prometheus scraping)
+metrics:
+  controllerManagerAddr: ":8080"
+  listenerAddr: ":8080"
+  listenerEndpoint: "/metrics"

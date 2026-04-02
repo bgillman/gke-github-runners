@@ -1,0 +1,162 @@
+# test-job.yaml
+#
+# Kubernetes Job for validating ARC runner infrastructure at the cluster level.
+# This is a direct k8s workload test — separate from GitHub Actions workflows.
+#
+# It schedules a pod onto each runner node pool to verify:
+#   - Node pool taints and labels are correctly applied
+#   - Pods can be scheduled and reach Running state
+#   - Basic shell environment is functional on each pool
+#
+# Usage:
+#   kubectl apply -f test-job.yaml
+#   kubectl get jobs -n arc-runners
+#   kubectl logs -n arc-runners -l test=arc-infra --prefix
+#   kubectl delete -f test-job.yaml   # cleanup
+
+---
+# Test pod targeting the standard runner node pool
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-node-standard
+  namespace: arc-runners
+  labels:
+    test: arc-infra
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        test: arc-infra
+        pool: standard
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        runner-type: standard
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: github-runner
+          effect: NoSchedule
+      containers:
+        - name: test
+          image: ghcr.io/actions/actions-runner:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              echo "=== Standard Pool Node Test ==="
+              echo "Node: $(hostname)"
+              echo "CPUs: $(nproc)"
+              echo "RAM:  $(free -h | awk '/Mem:/{print $2}')"
+              echo ""
+              echo "Expected: e2-standard-4 (4 vCPU / 16 GB)"
+              CPU_COUNT=$(nproc)
+              if [ "$CPU_COUNT" -lt 2 ]; then
+                echo "FAIL: insufficient CPUs ($CPU_COUNT)"
+                exit 1
+              fi
+              echo "PASS: standard pool reachable and functional"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Test pod targeting the CPU-optimized node pool
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-node-cpu
+  namespace: arc-runners
+  labels:
+    test: arc-infra
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        test: arc-infra
+        pool: cpu
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        runner-type: cpu
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: github-runner
+          effect: NoSchedule
+      containers:
+        - name: test
+          image: ghcr.io/actions/actions-runner:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              echo "=== CPU Pool Node Test ==="
+              echo "Node: $(hostname)"
+              echo "CPUs: $(nproc)"
+              echo "RAM:  $(free -h | awk '/Mem:/{print $2}')"
+              echo ""
+              echo "Expected: c2-standard-8 (8 vCPU / 32 GB)"
+              CPU_COUNT=$(nproc)
+              if [ "$CPU_COUNT" -lt 6 ]; then
+                echo "FAIL: expected >=6 CPUs on c2-standard-8, got $CPU_COUNT"
+                exit 1
+              fi
+              echo "PASS: cpu pool reachable and functional"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+---
+# Test pod targeting the memory-optimized node pool
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: test-node-memory
+  namespace: arc-runners
+  labels:
+    test: arc-infra
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        test: arc-infra
+        pool: memory
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        runner-type: memory
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: github-runner
+          effect: NoSchedule
+      containers:
+        - name: test
+          image: ghcr.io/actions/actions-runner:latest
+          command:
+            - /bin/bash
+            - -c
+            - |
+              echo "=== Memory Pool Node Test ==="
+              echo "Node: $(hostname)"
+              echo "CPUs: $(nproc)"
+              echo "RAM:  $(free -h | awk '/Mem:/{print $2}')"
+              echo ""
+              echo "Expected: n2-highmem-8 (8 vCPU / 64 GB)"
+              TOTAL_GB=$(free -g | awk '/^Mem:/{print $2}')
+              if [ "$TOTAL_GB" -lt 40 ]; then
+                echo "FAIL: expected >=40 GB on n2-highmem-8, got ~${TOTAL_GB} GB"
+                exit 1
+              fi
+              echo "PASS: memory pool reachable and functional"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"

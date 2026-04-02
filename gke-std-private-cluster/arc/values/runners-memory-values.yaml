@@ -1,0 +1,44 @@
+# ARC Runner Scale Set — Memory-Optimized Pool
+# Chart: gha-runner-scale-set
+#
+# Target node pool:  np-runners-memory
+# Machine type:      n2-highmem-8 (8 vCPU / 64 GB RAM)
+# Scale behavior:    minRunners=0 (scales from zero — first run takes 2-4 min)
+# Use for:           Memory-heavy workloads — large datasets, Docker layer caching,
+#                    integration test suites with heavy in-memory state
+
+# GitHub config — overridden at deploy time by 03-deploy-runners.sh
+# githubConfigUrl and githubConfigSecret are passed via --set flags
+
+runnerScaleSetName: runners-memory
+
+minRunners: 0
+maxRunners: 5
+
+# Runner pod template
+template:
+  spec:
+    # Route to the memory-optimized node pool
+    nodeSelector:
+      runner-type: memory
+
+    # Tolerate the NoSchedule taint on runner node pools
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: github-runner
+        effect: NoSchedule
+
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:latest
+        resources:
+          requests:
+            cpu: "1"
+            memory: "4Gi"
+          limits:
+            cpu: "7500m"
+            memory: "60Gi"
+        env:
+          - name: ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT
+            value: "1"

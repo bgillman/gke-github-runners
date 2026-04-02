@@ -1,0 +1,43 @@
+# ARC Runner Scale Set — Standard Pool
+# Chart: gha-runner-scale-set
+#
+# Target node pool:  np-runners-standard
+# Machine type:      e2-standard-4 (4 vCPU / 16 GB RAM)
+# Scale behavior:    minRunners=2 (always warm — no cold start)
+# Use for:           General-purpose CI jobs, checkouts, linting, unit tests
+
+# GitHub config — overridden at deploy time by 03-deploy-runners.sh
+# githubConfigUrl and githubConfigSecret are passed via --set flags
+
+runnerScaleSetName: runners-standard
+
+minRunners: 2
+maxRunners: 10
+
+# Runner pod template
+template:
+  spec:
+    # Route to the standard node pool
+    nodeSelector:
+      runner-type: standard
+
+    # Tolerate the NoSchedule taint on runner node pools
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: github-runner
+        effect: NoSchedule
+
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:latest
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+          limits:
+            cpu: "3500m"
+            memory: "14Gi"
+        env:
+          - name: ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT
+            value: "1"

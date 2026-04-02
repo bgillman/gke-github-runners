@@ -1,0 +1,43 @@
+# ARC Runner Scale Set — CPU-Optimized Pool
+# Chart: gha-runner-scale-set
+#
+# Target node pool:  np-runners-cpu
+# Machine type:      c2-standard-8 (8 vCPU / 32 GB RAM)
+# Scale behavior:    minRunners=0 (scales from zero — first run takes 2-4 min)
+# Use for:           CPU-bound workloads — builds, test matrices, compilation
+
+# GitHub config — overridden at deploy time by 03-deploy-runners.sh
+# githubConfigUrl and githubConfigSecret are passed via --set flags
+
+runnerScaleSetName: runners-cpu
+
+minRunners: 0
+maxRunners: 5
+
+# Runner pod template
+template:
+  spec:
+    # Route to the CPU-optimized node pool
+    nodeSelector:
+      runner-type: cpu
+
+    # Tolerate the NoSchedule taint on runner node pools
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: github-runner
+        effect: NoSchedule
+
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:latest
+        resources:
+          requests:
+            cpu: "1"
+            memory: "2Gi"
+          limits:
+            cpu: "7500m"
+            memory: "28Gi"
+        env:
+          - name: ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT
+            value: "1"
