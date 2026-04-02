@@ -27,7 +27,7 @@ gke-github-runners/
 │   ├── config.sh                     # Your cluster config (gitignored)
 │   ├── create-gke-cluster.sh         # Creates a zonal GKE cluster
 │   ├── create-gke-regional-cluster.sh# Creates a regional GKE cluster
-│   ├── ARCHITECTURE.md               # This file
+│   ├── README.md                     # This file
 │   ├── test-job.yaml                 # k8s Jobs to validate node pool routing
 │   └── arc/
 │       ├── config-arc.sh             # ARC/GitHub App config (gitignored)
@@ -159,7 +159,6 @@ gcloud container clusters get-credentials github-runners \
 ### 5. Configure GitHub App credentials
 
 ```bash
-cp arc/config-arc.sh.example arc/config-arc.sh   # if an example exists
 # Edit arc/config-arc.sh:
 #   - GITHUB_APP_ID
 #   - GITHUB_APP_INSTALLATION_ID
@@ -180,7 +179,7 @@ cp arc/config-arc.sh.example arc/config-arc.sh   # if an example exists
 kubectl apply -f test-job.yaml
 kubectl get jobs -n arc-runners
 kubectl logs -n arc-runners -l test=arc-infra --prefix
-kubectl delete -f test-job.yaml
+kubectl delete -f test-job.yaml   # cleanup
 ```
 
 **Option B — GitHub Actions level** (full end-to-end validation):
