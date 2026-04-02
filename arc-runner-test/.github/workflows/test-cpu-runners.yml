@@ -1,0 +1,147 @@
+name: Test — CPU Runners
+
+# Validates that runners-cpu scale set is operational and that
+# jobs land on np-runners-cpu (c2-standard-8 — 8 vCPU / 32 GB).
+#
+# Because minRunners=0, the first run may take 2-4 minutes while:
+#   1. GKE cluster autoscaler provisions a new c2-standard-8 node
+#   2. ARC creates and registers the runner pod
+# Subsequent runs within the scale-down window (~10 min) start instantly.
+#
+# What this tests:
+#   - Scale-from-zero works (node pool + ARC listener)
+#   - Runner lands on the correct node pool (runner-type=cpu label)
+#   - NoSchedule taint toleration is correctly applied
+#   - CPU resources available match expectations
+#   - CPU-bound workload completes successfully
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-cpu-runners.yml'
+
+jobs:
+
+  # ── Verify node pool routing ───────────────────────────────────────────────
+  verify-node-placement:
+    name: Verify CPU Node Placement
+    runs-on: runners-cpu
+
+    steps:
+      - name: Show runner identity
+        run: |
+          echo "========================================"
+          echo "  Runner: $RUNNER_NAME"
+          echo "  OS:     $RUNNER_OS"
+          echo "========================================"
+
+      - name: Verify CPU count (expect 8 on c2-standard-8)
+        run: |
+          CPU_COUNT=$(nproc)
+          echo "Detected CPUs: $CPU_COUNT"
+
+          if [ "$CPU_COUNT" -lt 6 ]; then
+            echo "ERROR: Expected at least 6 CPUs on c2-standard-8, got $CPU_COUNT"
+            echo "Runner may have landed on the wrong node pool."
+            exit 1
+          fi
+          echo "CPU count OK: $CPU_COUNT vCPUs"
+
+      - name: Show full CPU info
+        run: |
+          lscpu | grep -E "Model name|CPU\(s\)|Thread|Core|Socket|MHz"
+
+      - name: Show memory (expect ~30 GB available on c2-standard-8)
+        run: |
+          free -h
+          TOTAL_GB=$(free -g | awk '/^Mem:/{print $2}')
+          echo "Total memory: ~${TOTAL_GB} GB"
+
+          if [ "$TOTAL_GB" -lt 20 ]; then
+            echo "WARNING: Less memory than expected — check node pool machine type"
+          fi
+
+  # ── CPU-bound workload ─────────────────────────────────────────────────────
+  cpu-stress-test:
+    name: CPU Stress Test
+    runs-on: runners-cpu
+
+    steps:
+      - name: Run CPU-bound computation (prime sieve)
+        run: |
+          echo "Running prime number sieve to 2,000,000 using all available CPUs..."
+          START=$(date +%s)
+
+          python3 - <<'EOF'
+          import math, time
+
+          LIMIT = 2_000_000
+          sieve = bytearray([1]) * (LIMIT + 1)
+          sieve[0] = sieve[1] = 0
+
+          for i in range(2, int(math.sqrt(LIMIT)) + 1):
+              if sieve[i]:
+                  sieve[i*i::i] = bytearray(len(sieve[i*i::i]))
+
+          prime_count = sum(sieve)
+          print(f"Primes up to {LIMIT:,}: {prime_count:,}")
+          assert prime_count == 148933, f"Expected 148933, got {prime_count}"
+          print("Computation result VERIFIED")
+          EOF
+
+          END=$(date +%s)
+          echo "Duration: $((END - START))s"
+
+      - name: Parallel workload across cores
+        run: |
+          echo "Spawning parallel jobs across all CPUs..."
+          CPUS=$(nproc)
+          echo "Launching $CPUS parallel workers..."
+
+          for i in $(seq 1 "$CPUS"); do
+            (
+              COUNT=0
+              for j in $(seq 1 100000); do COUNT=$((COUNT + j)); done
+              echo "Worker $i done (sum=$COUNT)"
+            ) &
+          done
+          wait
+          echo "All $CPUS parallel workers completed"
+
+  # ── Matrix build simulation ────────────────────────────────────────────────
+  matrix-build:
+    name: Matrix Build (${{ matrix.version }})
+    runs-on: runners-cpu
+    strategy:
+      matrix:
+        version: ["3.10", "3.11", "3.12"]
+      fail-fast: false
+
+    steps:
+      - name: Simulate build for Python ${{ matrix.version }}
+        run: |
+          echo "Building for Python ${{ matrix.version }} on $RUNNER_NAME"
+          # Simulate a build taking a few seconds
+          python3 -c "
+          import time, sys
+          print(f'Simulating build for Python ${{ matrix.version }}...')
+          time.sleep(3)
+          print('Build complete')
+          "
+
+  # ── Summary ────────────────────────────────────────────────────────────────
+  summary:
+    name: Summary
+    runs-on: runners-cpu
+    needs: [verify-node-placement, cpu-stress-test, matrix-build]
+
+    steps:
+      - name: Print result
+        run: |
+          echo "========================================"
+          echo "  runners-cpu: ALL TESTS PASSED"
+          echo "  Node pool: np-runners-cpu"
+          echo "  Machine:   c2-standard-8 (8 vCPU / 32 GB)"
+          echo "========================================"

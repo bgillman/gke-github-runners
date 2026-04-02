@@ -1,0 +1,21 @@
+# Secrets / credentials
+*.pem
+*.key
+.env
+secrets/
+
+# Project-specific config files (contain environment-specific or sensitive values)
+gke-std-private-cluster/config.sh
+gke-std-private-cluster/arc/config-arc.sh
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Claude Code local settings
+**/.claude/settings.local.json

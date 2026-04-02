@@ -1,0 +1,14 @@
+ # secrets / credentials  
+  *.pem                                                                                                                                                                                                                                         
+  *.key                                                     
+  .env                                                                                                                                                                                                                                          
+  secrets/
+                                                                                                                                                                                                                                                
+  # OS                                                      
+  .DS_Store
+  Thumbs.db
+
+  # editors                                                                                                                                                                                                                                     
+  .vscode/
+  .idea/                                                                                                                                                                                                                                        
+  *.swp    

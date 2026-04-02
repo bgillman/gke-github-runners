@@ -1,0 +1,104 @@
+name: Test — All Runner Pools (Smoke Test)
+
+# Full smoke test — fires one job against each runner pool simultaneously.
+# Use this after initial ARC deployment to confirm all three scale sets
+# are operational in a single workflow run.
+#
+# All three jobs run in PARALLEL — total wall time = slowest pool's startup.
+# Expected timing:
+#   runners-standard  → starts in ~10s  (always warm, minRunners=2)
+#   runners-cpu       → starts in ~2-4m (scale-from-zero, first run)
+#   runners-memory    → starts in ~2-4m (scale-from-zero, first run)
+
+on:
+  workflow_dispatch:    # manual trigger only — run this to validate after deploy
+
+jobs:
+
+  smoke-standard:
+    name: Smoke — Standard Pool
+    runs-on: runners-standard
+    steps:
+      - name: Verify runner
+        run: |
+          echo "Runner: $RUNNER_NAME | CPUs: $(nproc) | RAM: $(free -h | awk '/Mem:/{print $2}')"
+          echo "Expected node pool: np-runners-standard (e2-standard-4)"
+
+          CPU_COUNT=$(nproc)
+          if [ "$CPU_COUNT" -lt 2 ]; then
+            echo "ERROR: Too few CPUs — check node pool routing"
+            exit 1
+          fi
+          echo "PASS: runners-standard operational"
+
+  smoke-cpu:
+    name: Smoke — CPU Pool
+    runs-on: runners-cpu
+    steps:
+      - name: Verify runner
+        run: |
+          echo "Runner: $RUNNER_NAME | CPUs: $(nproc) | RAM: $(free -h | awk '/Mem:/{print $2}')"
+          echo "Expected node pool: np-runners-cpu (c2-standard-8)"
+
+          CPU_COUNT=$(nproc)
+          if [ "$CPU_COUNT" -lt 6 ]; then
+            echo "ERROR: Expected 8 CPUs on c2-standard-8, got $CPU_COUNT"
+            echo "Runner may be on the wrong node pool."
+            exit 1
+          fi
+          echo "PASS: runners-cpu operational"
+
+      - name: Quick CPU benchmark
+        run: |
+          python3 -c "
+          total = sum(i*i for i in range(5_000_000))
+          print(f'CPU benchmark complete. Result: {total}')
+          "
+
+  smoke-memory:
+    name: Smoke — Memory Pool
+    runs-on: runners-memory
+    steps:
+      - name: Verify runner
+        run: |
+          echo "Runner: $RUNNER_NAME | CPUs: $(nproc) | RAM: $(free -h | awk '/Mem:/{print $2}')"
+          echo "Expected node pool: np-runners-memory (n2-highmem-8)"
+
+          TOTAL_GB=$(free -g | awk '/^Mem:/{print $2}')
+          if [ "$TOTAL_GB" -lt 40 ]; then
+            echo "ERROR: Expected ~64 GB on n2-highmem-8, got ~${TOTAL_GB} GB"
+            echo "Runner may be on the wrong node pool."
+            exit 1
+          fi
+          echo "PASS: runners-memory operational"
+
+      - name: Quick memory benchmark
+        run: |
+          python3 -c "
+          data = list(range(10_000_000))
+          data.sort(reverse=True)
+          print(f'Memory benchmark complete. List size: {len(data):,}')
+          del data
+          "
+
+  # ── Final summary (runs only if all three pass) ────────────────────────────
+  all-pass:
+    name: All Pools Verified
+    runs-on: runners-standard
+    needs: [smoke-standard, smoke-cpu, smoke-memory]
+
+    steps:
+      - name: Final status
+        run: |
+          echo ""
+          echo "╔══════════════════════════════════════════════╗"
+          echo "║       ARC Runner Design — VALIDATED          ║"
+          echo "╠══════════════════════════════════════════════╣"
+          echo "║  runners-standard   np-runners-standard  ✓  ║"
+          echo "║  runners-cpu        np-runners-cpu        ✓  ║"
+          echo "║  runners-memory     np-runners-memory     ✓  ║"
+          echo "╚══════════════════════════════════════════════╝"
+          echo ""
+          echo "All three runner pools are operational."
+          echo "Use 'runs-on: runners-standard|runners-cpu|runners-memory'"
+          echo "in your production workflows to target the right pool."

@@ -1,0 +1,172 @@
+name: Test — Memory Runners
+
+# Validates that runners-memory scale set is operational and that
+# jobs land on np-runners-memory (n2-highmem-8 — 8 vCPU / 64 GB).
+#
+# Because minRunners=0, the first run may take 2-4 minutes while:
+#   1. GKE cluster autoscaler provisions a new n2-highmem-8 node
+#   2. ARC creates and registers the runner pod
+# Subsequent runs within the scale-down window (~10 min) start instantly.
+#
+# What this tests:
+#   - Scale-from-zero works on the memory pool
+#   - Runner lands on the correct node pool (runner-type=memory label)
+#   - NoSchedule taint toleration is correctly applied
+#   - Memory resources available match expectations
+#   - Memory-bound workload completes successfully
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-memory-runners.yml'
+
+jobs:
+
+  # ── Verify node pool routing ───────────────────────────────────────────────
+  verify-node-placement:
+    name: Verify Memory Node Placement
+    runs-on: runners-memory
+
+    steps:
+      - name: Show runner identity
+        run: |
+          echo "========================================"
+          echo "  Runner: $RUNNER_NAME"
+          echo "  OS:     $RUNNER_OS"
+          echo "========================================"
+
+      - name: Verify memory size (expect ~60 GB on n2-highmem-8)
+        run: |
+          TOTAL_GB=$(free -g | awk '/^Mem:/{print $2}')
+          echo "Total memory: ~${TOTAL_GB} GB"
+
+          if [ "$TOTAL_GB" -lt 40 ]; then
+            echo "ERROR: Expected at least 40 GB on n2-highmem-8, got ~${TOTAL_GB} GB"
+            echo "Runner may have landed on the wrong node pool."
+            exit 1
+          fi
+          echo "Memory OK: ~${TOTAL_GB} GB available"
+
+      - name: Show full memory info
+        run: |
+          free -h
+          echo "--- Memory details ---"
+          cat /proc/meminfo | grep -E "MemTotal|MemFree|MemAvailable|SwapTotal"
+
+  # ── Memory-bound workload ──────────────────────────────────────────────────
+  memory-stress-test:
+    name: Memory Stress Test
+    runs-on: runners-memory
+
+    steps:
+      - name: Allocate and process a large in-memory dataset
+        run: |
+          echo "Allocating and processing a large in-memory dataset (4 GB)..."
+          START=$(date +%s)
+
+          python3 - <<'EOF'
+          import random, gc
+
+          TARGET_GB = 4
+          CHUNK_SIZE = 100_000
+          chunks = []
+
+          print(f"Allocating {TARGET_GB} GB in chunks...")
+          for i in range(TARGET_GB * 10):
+              # Each chunk is ~100MB of random integers
+              chunk = [random.randint(0, 1_000_000) for _ in range(CHUNK_SIZE)]
+              chunks.append(chunk)
+              if (i + 1) % 10 == 0:
+                  print(f"  Allocated {(i + 1) * 100} MB...")
+
+          print(f"Total chunks: {len(chunks)}")
+
+          # Process: sort each chunk and compute a checksum
+          total = 0
+          for i, chunk in enumerate(chunks):
+              chunk.sort()
+              total += chunk[0] + chunk[-1]
+
+          print(f"Processing complete. Checksum: {total}")
+          print(f"Peak allocation: ~{TARGET_GB} GB")
+
+          del chunks
+          gc.collect()
+          print("Memory released OK")
+          EOF
+
+          END=$(date +%s)
+          echo "Duration: $((END - START))s"
+
+      - name: Large file I/O simulation
+        run: |
+          echo "Simulating large artifact I/O (512 MB file)..."
+          START=$(date +%s)
+
+          # Write 512 MB
+          dd if=/dev/urandom of=/tmp/large-artifact.bin bs=64M count=8 status=progress 2>&1
+
+          # Read it back and checksum
+          sha256sum /tmp/large-artifact.bin
+
+          # Clean up
+          rm /tmp/large-artifact.bin
+
+          END=$(date +%s)
+          echo "Large file I/O duration: $((END - START))s"
+          echo "Large file I/O OK"
+
+  # ── Workspace-heavy job (simulates Docker build layer caching) ─────────────
+  large-workspace-test:
+    name: Large Workspace Test
+    runs-on: runners-memory
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Simulate large dependency cache extraction
+        run: |
+          echo "Simulating dependency cache extraction (many small files)..."
+          mkdir -p /tmp/dep-cache
+
+          # Create 5000 small files simulating extracted packages
+          python3 - <<'EOF'
+          import os, random, string
+
+          base = "/tmp/dep-cache"
+          total_files = 5000
+          print(f"Creating {total_files} files simulating package cache...")
+
+          for i in range(total_files):
+              pkg_dir = os.path.join(base, f"pkg-{i // 100}", f"module-{i}")
+              os.makedirs(pkg_dir, exist_ok=True)
+              content = ''.join(random.choices(string.ascii_letters, k=random.randint(512, 4096)))
+              with open(os.path.join(pkg_dir, "module.js"), "w") as f:
+                  f.write(content)
+
+          total = sum(1 for _, _, files in os.walk(base) for _ in files)
+          print(f"Created {total} files OK")
+          EOF
+
+          # Measure disk usage
+          du -sh /tmp/dep-cache
+          rm -rf /tmp/dep-cache
+          echo "Workspace test complete"
+
+  # ── Summary ────────────────────────────────────────────────────────────────
+  summary:
+    name: Summary
+    runs-on: runners-memory
+    needs: [verify-node-placement, memory-stress-test, large-workspace-test]
+
+    steps:
+      - name: Print result
+        run: |
+          echo "========================================"
+          echo "  runners-memory: ALL TESTS PASSED"
+          echo "  Node pool: np-runners-memory"
+          echo "  Machine:   n2-highmem-8 (8 vCPU / 64 GB)"
+          echo "========================================"

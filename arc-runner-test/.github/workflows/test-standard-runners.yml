@@ -1,0 +1,124 @@
+name: Test — Standard Runners
+
+# Validates that runners-standard scale set is operational.
+# These runners are always warm (minRunners: 2) so this should
+# start immediately with no cold-start wait.
+#
+# What this tests:
+#   - Runner registers and picks up jobs
+#   - Node pool / nodeSelector routing is correct
+#   - Basic shell environment is functional
+#   - GitHub context variables are accessible
+
+on:
+  workflow_dispatch:    # manual trigger
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-standard-runners.yml'
+
+jobs:
+
+  # ── Basic connectivity and environment check ───────────────────────────────
+  runner-info:
+    name: Runner Info & Environment
+    runs-on: runners-standard
+
+    steps:
+      - name: Show runner identity
+        run: |
+          echo "========================================"
+          echo "  Runner: $RUNNER_NAME"
+          echo "  OS:     $RUNNER_OS"
+          echo "  Arch:   $RUNNER_ARCH"
+          echo "  Tool cache: $RUNNER_TOOL_CACHE"
+          echo "========================================"
+
+      - name: Show node info
+        run: |
+          echo "--- Hostname ---"
+          hostname
+
+          echo "--- CPU ---"
+          nproc
+          lscpu | grep -E "Model name|CPU\(s\)|Thread|Core"
+
+          echo "--- Memory ---"
+          free -h
+
+          echo "--- Disk ---"
+          df -h /
+
+      - name: Show GitHub context
+        run: |
+          echo "Repo:        ${{ github.repository }}"
+          echo "Branch:      ${{ github.ref_name }}"
+          echo "Run ID:      ${{ github.run_id }}"
+          echo "Run number:  ${{ github.run_number }}"
+          echo "Triggered by: ${{ github.actor }}"
+
+      - name: Verify tools available
+        run: |
+          echo "--- Core tools ---"
+          bash --version | head -1
+          curl --version | head -1
+          git --version
+          jq --version
+
+  # ── Checkout and file I/O ──────────────────────────────────────────────────
+  checkout-test:
+    name: Checkout & File I/O
+    runs-on: runners-standard
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: List repo contents
+        run: ls -la
+
+      - name: Write and read a file
+        run: |
+          echo "arc-runner-test payload $(date -u)" > /tmp/test-output.txt
+          cat /tmp/test-output.txt
+          echo "File I/O OK"
+
+  # ── Parallel jobs — validates multiple runners scale out ───────────────────
+  parallel-a:
+    name: Parallel Job A
+    runs-on: runners-standard
+    steps:
+      - run: |
+          echo "Parallel job A running on $RUNNER_NAME"
+          sleep 5
+
+  parallel-b:
+    name: Parallel Job B
+    runs-on: runners-standard
+    steps:
+      - run: |
+          echo "Parallel job B running on $RUNNER_NAME"
+          sleep 5
+
+  parallel-c:
+    name: Parallel Job C
+    runs-on: runners-standard
+    steps:
+      - run: |
+          echo "Parallel job C running on $RUNNER_NAME"
+          sleep 5
+
+  # ── Summary ────────────────────────────────────────────────────────────────
+  summary:
+    name: Summary
+    runs-on: runners-standard
+    needs: [runner-info, checkout-test, parallel-a, parallel-b, parallel-c]
+
+    steps:
+      - name: Print result
+        run: |
+          echo "========================================"
+          echo "  runners-standard: ALL TESTS PASSED"
+          echo "  Node pool: np-runners-standard"
+          echo "  Machine:   e2-standard-4 (4 vCPU / 16 GB)"
+          echo "========================================"
